@@ -146,6 +146,7 @@ namespace MonitorSwitch
         [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
         [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
         [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+        [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
 
         public const int SW_RESTORE = 9;
         public const int SW_MAXIMIZE = 3;
@@ -735,6 +736,7 @@ namespace MonitorSwitch
         [STAThread]
         public static void Main()
         {
+            NativeCcd.SetProcessDPIAware();
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             Application.Run(new MainForm());
