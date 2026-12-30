@@ -139,6 +139,10 @@ namespace MonitorSwitch
         [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hWnd);
         [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
+        [StructLayout(LayoutKind.Sequential)]
+        public struct RECT { public int Left, Top, Right, Bottom; }
+
+        [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
         [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
         [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
         [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
@@ -327,11 +331,68 @@ namespace MonitorSwitch
 
         public static string SwitchToNormalMode()
         {
-            return ApplyTargets(new List<Tuple<MonitorSpec, int, int>>
+            string err = ApplyTargets(new List<Tuple<MonitorSpec, int, int>>
             {
                 Tuple.Create(Mon1, Mon1.NormalX, Mon1.NormalY),
                 Tuple.Create(Mon2, Mon2.NormalX, Mon2.NormalY)
             });
+            if (err == null)
+            {
+                Thread.Sleep(550);
+                RescueStrayWindowsToPrimary(false);
+            }
+            return err;
+        }
+
+        public static int RescueStrayWindowsToPrimary(bool gatherAll)
+        {
+            var wa = Screen.PrimaryScreen.WorkingArea;
+            int moved = 0;
+
+            NativeCcd.EnumWindows((hwnd, lParam) =>
+            {
+                bool visible = NativeCcd.IsWindowVisible(hwnd);
+                bool iconic = NativeCcd.IsIconic(hwnd);
+                if (!visible && !iconic) return true;
+
+                var sb = new StringBuilder(256);
+                NativeCcd.GetWindowText(hwnd, sb, sb.Capacity);
+                string title = sb.ToString().Trim();
+                if (string.IsNullOrEmpty(title) || title == "Program Manager" || title == "Windows Input Experience") return true;
+
+                NativeCcd.RECT r;
+                if (!NativeCcd.GetWindowRect(hwnd, out r)) return true;
+                int w = r.Right - r.Left;
+                int h = r.Bottom - r.Top;
+                if (!iconic && (w < 100 || h < 60)) return true;
+
+                // Determine if window is off-screen or on Display 3 (left of X=0 beyond shadow border)
+                int cx = (r.Left + r.Right) / 2;
+                int cy = (r.Top + r.Bottom) / 2;
+                bool onAnyScreen = false;
+                foreach (var sc in Screen.AllScreens)
+                {
+                    if (sc.Bounds.Contains(cx, cy)) { onAnyScreen = true; break; }
+                }
+
+                bool isStray = (!onAnyScreen) || (r.Right < 40) || (cx < -20);
+                if (gatherAll || isStray || iconic)
+                {
+                    // On automatic Normal switch, only restore/pull stray windows (not intentionally minimized ones unless off-screen)
+                    if (!gatherAll && !isStray) return true;
+
+                    NativeCcd.ShowWindow(hwnd, NativeCcd.SW_RESTORE);
+                    int nw = Math.Min(Math.Max(w, 900), wa.Width - 80);
+                    int nh = Math.Min(Math.Max(h, 600), wa.Height - 80);
+                    int nx = wa.Left + 40 + (moved % 6) * 28;
+                    int ny = wa.Top + 40 + (moved % 6) * 28;
+                    NativeCcd.SetWindowPos(hwnd, IntPtr.Zero, nx, ny, nw, nh, NativeCcd.SWP_NOZORDER | NativeCcd.SWP_SHOWWINDOW);
+                    moved++;
+                }
+                return true;
+            }, IntPtr.Zero);
+
+            return moved;
         }
 
         public static string SwitchToMovieMode()
@@ -425,10 +486,10 @@ namespace MonitorSwitch
     public class MainForm : Form
     {
         private Panel _diagram;
-        private Button _btnNormal, _btnMovie, _btnAll, _btnHide, _btnLang;
+        private Button _btnNormal, _btnMovie, _btnAll, _btnGather, _btnHide, _btnLang;
         private Label _lblStatus;
         private NotifyIcon _tray;
-        private ToolStripMenuItem _miOpen, _miNormal, _miMovie, _miAll, _miLang, _miExit;
+        private ToolStripMenuItem _miOpen, _miNormal, _miMovie, _miAll, _miGather, _miLang, _miExit;
         private System.Windows.Forms.Timer _pollTimer;
         private bool _reallyExit = false;
 
@@ -485,12 +546,14 @@ namespace MonitorSwitch
 
             _btnNormal = MakeBtn("", 18, 180, 408, 46, Color.FromArgb(46, 118, 186));
             _btnMovie = MakeBtn("", 18, 234, 408, 46, Color.FromArgb(42, 145, 96));
-            _btnAll = MakeBtn("", 18, 290, 200, 32, Color.FromArgb(60, 66, 82));
-            _btnHide = MakeBtn("", 226, 290, 200, 32, Color.FromArgb(60, 66, 82));
+            _btnAll = MakeBtn("", 18, 290, 132, 32, Color.FromArgb(60, 66, 82));
+            _btnGather = MakeBtn("", 156, 290, 132, 32, Color.FromArgb(120, 88, 165));
+            _btnHide = MakeBtn("", 294, 290, 132, 32, Color.FromArgb(60, 66, 82));
 
             _btnNormal.Click += (s, e) => ApplyMode("normal");
             _btnMovie.Click += (s, e) => ApplyMode("movie");
             _btnAll.Click += (s, e) => ApplyMode("all");
+            _btnGather.Click += (s, e) => GatherWindows();
             _btnHide.Click += (s, e) => Hide();
 
             _lblStatus = new Label
@@ -502,7 +565,7 @@ namespace MonitorSwitch
                 TextAlign = ContentAlignment.MiddleLeft
             };
 
-            Controls.AddRange(new Control[] { _btnLang, _diagram, _btnNormal, _btnMovie, _btnAll, _btnHide, _lblStatus });
+            Controls.AddRange(new Control[] { _btnLang, _diagram, _btnNormal, _btnMovie, _btnAll, _btnGather, _btnHide, _lblStatus });
             _btnLang.BringToFront();
         }
 
@@ -530,6 +593,7 @@ namespace MonitorSwitch
             _miNormal = new ToolStripMenuItem("", null, (s, e) => ApplyMode("normal"));
             _miMovie = new ToolStripMenuItem("", null, (s, e) => ApplyMode("movie"));
             _miAll = new ToolStripMenuItem("", null, (s, e) => ApplyMode("all"));
+            _miGather = new ToolStripMenuItem("", null, (s, e) => GatherWindows());
             _miLang = new ToolStripMenuItem("", null, (s, e) => ToggleLanguage());
             _miExit = new ToolStripMenuItem("", null, (s, e) => { _reallyExit = true; _tray.Visible = false; Application.Exit(); });
 
@@ -538,6 +602,7 @@ namespace MonitorSwitch
             menu.Items.Add(_miNormal);
             menu.Items.Add(_miMovie);
             menu.Items.Add(_miAll);
+            menu.Items.Add(_miGather);
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(_miLang);
             menu.Items.Add(_miExit);
@@ -565,13 +630,15 @@ namespace MonitorSwitch
 
             _btnNormal.Text = L10n.T("평소 모드  (1번 + 2번 ON, 3번 OFF)", "Normal Mode  (1 + 2 ON, 3 OFF)");
             _btnMovie.Text = L10n.T("영화 모드  (3번만 ON + 크롬 이동)", "Movie Mode  (3 Only + Move Chrome)");
-            _btnAll.Text = L10n.T("3대 모두 켜기 (1+2+3)", "All Displays (1+2+3)");
+            _btnAll.Text = L10n.T("3대 모두 켜기", "All 3 Displays");
+            _btnGather.Text = L10n.T("창 1번으로 모으기", "Gather to #1");
             _btnHide.Text = L10n.T("트레이로 숨기기", "Hide to Tray");
 
             _miOpen.Text = L10n.T("창 열기", "Open Window");
             _miNormal.Text = L10n.T("평소 모드 (1 + 2번)", "Normal Mode (1 + 2)");
             _miMovie.Text = L10n.T("영화 모드 (3번만 + 크롬)", "Movie Mode (3 Only + Chrome)");
             _miAll.Text = L10n.T("3대 모두 켜기 (1+2+3)", "All Displays (1+2+3)");
+            _miGather.Text = L10n.T("모든 창 1번으로 모으기", "Gather All Windows to #1");
             _miLang.Text = L10n.T("Language: English", "언어: 한국어");
             _miExit.Text = L10n.T("종료", "Exit");
 
@@ -638,6 +705,14 @@ namespace MonitorSwitch
                 _lblStatus.Text = string.Format(
                     L10n.T("현재 상태: 1({0}) 2({1}) 3({2})", "Current: 1({0}) 2({1}) 3({2})"),
                     _on1 ? "ON" : "OFF", _on2 ? "ON" : "OFF", _on3 ? "ON" : "OFF");
+        }
+
+        private void GatherWindows()
+        {
+            int count = DisplayController.RescueStrayWindowsToPrimary(true);
+            _lblStatus.Text = L10n.T(
+                string.Format("{0}개 창을 1번 주 모니터로 모았습니다.", count),
+                string.Format("Gathered {0} window(s) to Primary Display #1.", count));
         }
 
         private void ApplyMode(string mode)
