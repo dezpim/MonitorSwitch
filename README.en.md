@@ -14,11 +14,10 @@ Windows' built-in `Win + P` shortcut only supports 2-display switching (`PC scre
   - Displays the current `ON` / `OFF` state of Displays 1, 2, and 3 in real time (auto-refreshes every 1.5s).
 - **One-Click Mode Switching**
   - **Normal Mode (`1 + 2 ON, 3 OFF`)**: Keeps Displays 1 & 2 at their exact resolutions and coordinates while detaching Display 3.
-  - **Movie Mode (`3 Only ON, 1 & 2 OFF`)**: Detaches Displays 1 & 2 and sets Display 3 as the primary display `(0, 0)`.
+  - **Movie Mode (`3 Only + Move Chrome`)**: Detaches Displays 1 & 2, sets Display 3 as primary `(0, 0)`, and automatically restores/maximizes your active Chrome window (prioritizing video/streaming tabs like YouTube, Netflix, etc.) onto Display 3.
   - **All Displays (`1 + 2 + 3 ON`)**: Re-enables all three monitors in their full layout whenever needed.
-- **Two-Step Safe Switching (Prevents Blackout)**
-  - Before detaching the currently active display(s), `MonitorSwitch` attaches and verifies the target display(s) first.
-  - If Display 3 is powered off or unplugged when clicking `Movie Mode`, the switch is aborted safely and Displays 1 & 2 stay active.
+- **Windows CCD API + Hardware EDID Identification (`QueryDisplayConfig` / `SetDisplayConfig`)**
+  - Because Windows dynamically renumbers `\\.\DISPLAY1~3` when monitors are detached, `MonitorSwitch` identifies each physical display by its immutable EDID hardware ID (`GSM778B`, `SAM0E25`, `ITE9320`) and switches atomically via `SetDisplayConfig`.
 - **System Tray Support**
   - Closing the window or clicking `Hide to Tray` keeps the app running quietly in the system tray.
   - Double-click the tray icon to reopen the window, or right-click to switch modes directly or exit.

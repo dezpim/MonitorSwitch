@@ -1,63 +1,152 @@
 using System;
+using System.Collections.Generic;
+using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
 using System.Windows.Forms;
 
 namespace MonitorSwitch
 {
-    internal static class NativeDisplay
+    internal static class NativeCcd
     {
-        public const int DISPLAY_DEVICE_ATTACHED_TO_DESKTOP = 0x1;
-        public const int DISPLAY_DEVICE_PRIMARY_DEVICE = 0x4;
+        public const uint QDC_ALL_PATHS = 0x00000001;
+        public const uint QDC_ONLY_ACTIVE_PATHS = 0x00000002;
 
-        public const int DM_POSITION = 0x00000020;
-        public const int DM_BITSPERPEL = 0x00040000;
-        public const int DM_PELSWIDTH = 0x00080000;
-        public const int DM_PELSHEIGHT = 0x00100000;
-        public const int DM_DISPLAYFREQUENCY = 0x00400000;
+        public const uint DISPLAYCONFIG_PATH_ACTIVE = 0x00000001;
+        public const uint DISPLAYCONFIG_PATH_MODE_IDX_INVALID = 0xFFFFFFFF;
+        public const int DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE = 1;
+        public const int DISPLAYCONFIG_PIXELFORMAT_32BPP = 4;
+        public const int DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME = 2;
 
-        public const int CDS_UPDATEREGISTRY = 0x00000001;
-        public const int CDS_SET_PRIMARY = 0x00000010;
-        public const int CDS_NORESET = 0x10000000;
+        public const uint SDC_APPLY = 0x00000080;
+        public const uint SDC_USE_SUPPLIED_DISPLAY_CONFIG = 0x00000020;
+        public const uint SDC_ALLOW_CHANGES = 0x00000400;
+        public const uint SDC_SAVE_TO_DATABASE = 0x00000200;
 
-        public const int DISP_CHANGE_SUCCESSFUL = 0;
+        [StructLayout(LayoutKind.Sequential)]
+        public struct LUID { public uint LowPart; public int HighPart; }
 
-        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Auto)]
-        public struct DISPLAY_DEVICE
+        [StructLayout(LayoutKind.Sequential)]
+        public struct POINTL { public int x; public int y; }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct DISPLAYCONFIG_RATIONAL { public uint Numerator; public uint Denominator; }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct DISPLAYCONFIG_PATH_SOURCE_INFO
         {
-            public int cb;
-            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string DeviceName;
-            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string DeviceString;
-            public int StateFlags;
-            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string DeviceID;
-            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string DeviceKey;
+            public LUID adapterId;
+            public uint id;
+            public uint modeInfoIdx;
+            public uint statusFlags;
         }
 
-        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Auto)]
-        public struct DEVMODE
+        [StructLayout(LayoutKind.Sequential)]
+        public struct DISPLAYCONFIG_PATH_TARGET_INFO
         {
-            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string dmDeviceName;
-            public short dmSpecVersion, dmDriverVersion, dmSize, dmDriverExtra;
-            public int dmFields;
-            public int dmPositionX, dmPositionY, dmDisplayOrientation, dmDisplayFixedOutput;
-            public short dmColor, dmDuplex, dmYResolution, dmTTOption, dmCollate;
-            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string dmFormName;
-            public short dmLogPixels;
-            public int dmBitsPerPel, dmPelsWidth, dmPelsHeight, dmDisplayFlags, dmDisplayFrequency;
-            public int dmICMMethod, dmICMIntent, dmMediaType, dmDitherType, dmReserved1, dmReserved2, dmPanningWidth, dmPanningHeight;
+            public LUID adapterId;
+            public uint id;
+            public uint modeInfoIdx;
+            public int outputTechnology;
+            public int rotation;
+            public int scaling;
+            public DISPLAYCONFIG_RATIONAL refreshRate;
+            public int scanLineOrdering;
+            [MarshalAs(UnmanagedType.Bool)] public bool targetAvailable;
+            public uint statusFlags;
         }
 
-        [DllImport("user32.dll", CharSet = CharSet.Auto)]
-        public static extern bool EnumDisplayDevices(string lpDevice, uint iDevNum, ref DISPLAY_DEVICE lpDisplayDevice, uint dwFlags);
+        [StructLayout(LayoutKind.Sequential)]
+        public struct DISPLAYCONFIG_PATH_INFO
+        {
+            public DISPLAYCONFIG_PATH_SOURCE_INFO sourceInfo;
+            public DISPLAYCONFIG_PATH_TARGET_INFO targetInfo;
+            public uint flags;
+        }
 
-        [DllImport("user32.dll", CharSet = CharSet.Auto)]
-        public static extern int ChangeDisplaySettingsEx(string lpszDeviceName, ref DEVMODE lpDevMode, IntPtr hwnd, int dwflags, IntPtr lParam);
+        [StructLayout(LayoutKind.Sequential)]
+        public struct DISPLAYCONFIG_SOURCE_MODE
+        {
+            public uint width;
+            public uint height;
+            public int pixelFormat;
+            public POINTL position;
+        }
 
-        [DllImport("user32.dll", CharSet = CharSet.Auto)]
-        public static extern int ChangeDisplaySettingsEx(string lpszDeviceName, IntPtr lpDevMode, IntPtr hwnd, int dwflags, IntPtr lParam);
+        [StructLayout(LayoutKind.Explicit, Size = 64)]
+        public struct DISPLAYCONFIG_MODE_INFO
+        {
+            [FieldOffset(0)] public int infoType;
+            [FieldOffset(4)] public uint id;
+            [FieldOffset(8)] public LUID adapterId;
+            [FieldOffset(16)] public DISPLAYCONFIG_SOURCE_MODE sourceMode;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct DISPLAYCONFIG_DEVICE_INFO_HEADER
+        {
+            public int type;
+            public uint size;
+            public LUID adapterId;
+            public uint id;
+        }
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        public struct DISPLAYCONFIG_TARGET_DEVICE_NAME
+        {
+            public DISPLAYCONFIG_DEVICE_INFO_HEADER header;
+            public uint flags;
+            public int outputTechnology;
+            public ushort edidManufactureId;
+            public ushort edidProductCodeId;
+            public uint connectorInstance;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 64)] public string monitorFriendlyDeviceName;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string monitorDevicePath;
+        }
+
+        [DllImport("user32.dll")]
+        public static extern int GetDisplayConfigBufferSizes(uint flags, out uint numPathArrayElements, out uint numModeInfoArrayElements);
+
+        [DllImport("user32.dll")]
+        public static extern int QueryDisplayConfig(
+            uint flags,
+            ref uint numPathArrayElements,
+            [Out] DISPLAYCONFIG_PATH_INFO[] pathArray,
+            ref uint numModeInfoArrayElements,
+            [Out] DISPLAYCONFIG_MODE_INFO[] modeInfoArray,
+            IntPtr currentTopologyId);
+
+        [DllImport("user32.dll")]
+        public static extern int SetDisplayConfig(
+            uint numPathArrayElements,
+            [In] DISPLAYCONFIG_PATH_INFO[] pathArray,
+            uint numModeInfoArrayElements,
+            [In] DISPLAYCONFIG_MODE_INFO[] modeInfoArray,
+            uint flags);
+
+        [DllImport("user32.dll")]
+        public static extern int DisplayConfigGetDeviceInfo(ref DISPLAYCONFIG_TARGET_DEVICE_NAME deviceName);
+
+        public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+
+        [DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+        [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
+        [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hWnd);
+        [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
+        [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+        [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
+        [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+
+        public const int SW_RESTORE = 9;
+        public const int SW_MAXIMIZE = 3;
+        public const uint SWP_SHOWWINDOW = 0x0040;
+        public const uint SWP_NOZORDER = 0x0004;
     }
 
     public static class L10n
@@ -96,141 +185,240 @@ namespace MonitorSwitch
 
     public class MonitorSpec
     {
-        public string DeviceName;
-        public int Width;
-        public int Height;
-        public int Freq;
+        public string HardwareId;   // Immutable EDID hardware tag (e.g., GSM778B, SAM0E25, ITE9320)
+        public string FriendlyHint; // e.g., LG ULTRAGEAR, C34H89x, HDMI-CAPTURE
+        public uint Width;
+        public uint Height;
         public int NormalX;
         public int NormalY;
     }
 
+    internal class TargetMatch
+    {
+        public NativeCcd.DISPLAYCONFIG_PATH_INFO Path;
+        public bool IsActive;
+        public string FriendlyName;
+    }
+
     public static class DisplayController
     {
+        // Identified by immutable EDID hardware IDs so Windows DISPLAY1/2/3 renumbering never breaks switching
         public static readonly MonitorSpec Mon1 = new MonitorSpec
         {
-            DeviceName = @"\\.\DISPLAY1", Width = 2560, Height = 1440, Freq = 59, NormalX = 0, NormalY = 0
+            HardwareId = "GSM778B", FriendlyHint = "LG ULTRAGEAR", Width = 2560, Height = 1440, NormalX = 0, NormalY = 0
         };
         public static readonly MonitorSpec Mon2 = new MonitorSpec
         {
-            DeviceName = @"\\.\DISPLAY2", Width = 3440, Height = 1440, Freq = 60, NormalX = 0, NormalY = 1440
+            HardwareId = "SAM0E25", FriendlyHint = "C34H89x", Width = 3440, Height = 1440, NormalX = 0, NormalY = 1440
         };
         public static readonly MonitorSpec Mon3 = new MonitorSpec
         {
-            DeviceName = @"\\.\DISPLAY3", Width = 1920, Height = 1080, Freq = 60, NormalX = -1920, NormalY = 1440
+            HardwareId = "ITE9320", FriendlyHint = "HDMI-CAPTURE", Width = 1920, Height = 1080, NormalX = -1920, NormalY = 1440
         };
 
-        public static bool IsAttached(string deviceName)
+        private static Dictionary<string, TargetMatch> QueryAllTargets()
         {
-            for (uint i = 0; i < 16; i++)
+            var result = new Dictionary<string, TargetMatch>(StringComparer.OrdinalIgnoreCase);
+            uint np, nm;
+            if (NativeCcd.GetDisplayConfigBufferSizes(NativeCcd.QDC_ALL_PATHS, out np, out nm) != 0)
+                return result;
+
+            var paths = new NativeCcd.DISPLAYCONFIG_PATH_INFO[np];
+            var modes = new NativeCcd.DISPLAYCONFIG_MODE_INFO[nm];
+            if (NativeCcd.QueryDisplayConfig(NativeCcd.QDC_ALL_PATHS, ref np, paths, ref nm, modes, IntPtr.Zero) != 0)
+                return result;
+
+            var specs = new[] { Mon1, Mon2, Mon3 };
+            for (int i = 0; i < np; i++)
             {
-                var dd = new NativeDisplay.DISPLAY_DEVICE();
-                dd.cb = Marshal.SizeOf(dd);
-                if (!NativeDisplay.EnumDisplayDevices(null, i, ref dd, 0)) break;
-                if (string.Equals(dd.DeviceName, deviceName, StringComparison.OrdinalIgnoreCase))
+                var p = paths[i];
+                if (!p.targetInfo.targetAvailable) continue;
+
+                var td = new NativeCcd.DISPLAYCONFIG_TARGET_DEVICE_NAME();
+                td.header.type = NativeCcd.DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME;
+                td.header.size = (uint)Marshal.SizeOf(td);
+                td.header.adapterId = p.targetInfo.adapterId;
+                td.header.id = p.targetInfo.id;
+                if (NativeCcd.DisplayConfigGetDeviceInfo(ref td) != 0) continue;
+
+                string devPath = td.monitorDevicePath ?? "";
+                string friendly = td.monitorFriendlyDeviceName ?? "";
+                bool isActive = (p.flags & NativeCcd.DISPLAYCONFIG_PATH_ACTIVE) != 0;
+
+                foreach (var spec in specs)
                 {
-                    return (dd.StateFlags & NativeDisplay.DISPLAY_DEVICE_ATTACHED_TO_DESKTOP) != 0;
+                    if (devPath.IndexOf(spec.HardwareId, StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        TargetMatch existing;
+                        if (!result.TryGetValue(spec.HardwareId, out existing) || (!existing.IsActive && isActive))
+                        {
+                            result[spec.HardwareId] = new TargetMatch
+                            {
+                                Path = p,
+                                IsActive = isActive,
+                                FriendlyName = friendly
+                            };
+                        }
+                    }
                 }
             }
-            return false;
+            return result;
         }
 
-        private static int StageAttach(MonitorSpec m, int x, int y, bool primary)
+        public static void GetActiveStates(out bool on1, out bool on2, out bool on3)
         {
-            var dm = new NativeDisplay.DEVMODE();
-            dm.dmSize = (short)Marshal.SizeOf(dm);
-            dm.dmFields = NativeDisplay.DM_POSITION | NativeDisplay.DM_PELSWIDTH | NativeDisplay.DM_PELSHEIGHT | NativeDisplay.DM_BITSPERPEL | NativeDisplay.DM_DISPLAYFREQUENCY;
-            dm.dmPositionX = x;
-            dm.dmPositionY = y;
-            dm.dmPelsWidth = m.Width;
-            dm.dmPelsHeight = m.Height;
-            dm.dmBitsPerPel = 32;
-            dm.dmDisplayFrequency = m.Freq;
-
-            int flags = NativeDisplay.CDS_UPDATEREGISTRY | NativeDisplay.CDS_NORESET;
-            if (primary) flags |= NativeDisplay.CDS_SET_PRIMARY;
-            return NativeDisplay.ChangeDisplaySettingsEx(m.DeviceName, ref dm, IntPtr.Zero, flags, IntPtr.Zero);
+            var map = QueryAllTargets();
+            TargetMatch m;
+            on1 = map.TryGetValue(Mon1.HardwareId, out m) && m.IsActive;
+            on2 = map.TryGetValue(Mon2.HardwareId, out m) && m.IsActive;
+            on3 = map.TryGetValue(Mon3.HardwareId, out m) && m.IsActive;
         }
 
-        private static int StageDetach(MonitorSpec m)
+        private static string ApplyTargets(List<Tuple<MonitorSpec, int, int>> desired)
         {
-            var dm = new NativeDisplay.DEVMODE();
-            dm.dmSize = (short)Marshal.SizeOf(dm);
-            dm.dmFields = NativeDisplay.DM_POSITION | NativeDisplay.DM_PELSWIDTH | NativeDisplay.DM_PELSHEIGHT;
-            dm.dmPositionX = 0;
-            dm.dmPositionY = 0;
-            dm.dmPelsWidth = 0;
-            dm.dmPelsHeight = 0;
-            return NativeDisplay.ChangeDisplaySettingsEx(m.DeviceName, ref dm, IntPtr.Zero, NativeDisplay.CDS_UPDATEREGISTRY | NativeDisplay.CDS_NORESET, IntPtr.Zero);
-        }
+            var map = QueryAllTargets();
+            var newPaths = new List<NativeCcd.DISPLAYCONFIG_PATH_INFO>();
+            var newModes = new List<NativeCcd.DISPLAYCONFIG_MODE_INFO>();
 
-        private static int Commit()
-        {
-            return NativeDisplay.ChangeDisplaySettingsEx(null, IntPtr.Zero, IntPtr.Zero, 0, IntPtr.Zero);
-        }
-
-        public static string SwitchToMovieMode()
-        {
-            if (!IsAttached(Mon3.DeviceName))
+            for (int i = 0; i < desired.Count; i++)
             {
-                StageAttach(Mon3, Mon3.NormalX, Mon3.NormalY, false);
-                int r1 = Commit();
-                if (r1 != NativeDisplay.DISP_CHANGE_SUCCESSFUL || !IsAttached(Mon3.DeviceName))
+                var spec = desired[i].Item1;
+                int posX = desired[i].Item2;
+                int posY = desired[i].Item3;
+
+                TargetMatch match;
+                if (!map.TryGetValue(spec.HardwareId, out match))
                 {
                     return L10n.T(
-                        "3번 모니터를 켤 수 없습니다. 전원이나 케이블 연결을 확인해 주세요. (1·2번 유지됨)",
-                        "Cannot enable Display 3. Please check its power or cable. (Displays 1 & 2 kept active)");
+                        spec.FriendlyHint + " 모니터를 찾을 수 없습니다. 전원이나 케이블을 확인해 주세요.",
+                        "Cannot find display " + spec.FriendlyHint + ". Please check power or cable.");
                 }
+
+                uint srcId = (uint)i;
+                uint modeIdx = (uint)newModes.Count;
+
+                var srcMode = new NativeCcd.DISPLAYCONFIG_MODE_INFO();
+                srcMode.infoType = NativeCcd.DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE;
+                srcMode.id = srcId;
+                srcMode.adapterId = match.Path.sourceInfo.adapterId;
+                srcMode.sourceMode.width = spec.Width;
+                srcMode.sourceMode.height = spec.Height;
+                srcMode.sourceMode.pixelFormat = NativeCcd.DISPLAYCONFIG_PIXELFORMAT_32BPP;
+                srcMode.sourceMode.position.x = posX;
+                srcMode.sourceMode.position.y = posY;
+                newModes.Add(srcMode);
+
+                var path = match.Path;
+                path.flags = NativeCcd.DISPLAYCONFIG_PATH_ACTIVE;
+                path.sourceInfo.id = srcId;
+                path.sourceInfo.modeInfoIdx = modeIdx;
+                path.targetInfo.modeInfoIdx = NativeCcd.DISPLAYCONFIG_PATH_MODE_IDX_INVALID;
+                newPaths.Add(path);
             }
 
-            StageAttach(Mon3, 0, 0, true);
-            StageDetach(Mon1);
-            StageDetach(Mon2);
-            int r2 = Commit();
-            if (r2 != NativeDisplay.DISP_CHANGE_SUCCESSFUL)
+            uint sdcFlags = NativeCcd.SDC_APPLY | NativeCcd.SDC_USE_SUPPLIED_DISPLAY_CONFIG | NativeCcd.SDC_ALLOW_CHANGES | NativeCcd.SDC_SAVE_TO_DATABASE;
+            int hr = NativeCcd.SetDisplayConfig((uint)newPaths.Count, newPaths.ToArray(), (uint)newModes.Count, newModes.ToArray(), sdcFlags);
+            if (hr != 0)
             {
-                return L10n.T("영화 모드 전환 실패 (코드: " + r2 + ")", "Failed to switch to Movie Mode (code: " + r2 + ")");
+                return L10n.T("디스플레이 전환 실패 (오류 코드: " + hr + ")", "Display switch failed (error code: " + hr + ")");
             }
             return null;
         }
 
         public static string SwitchToNormalMode()
         {
-            if (!IsAttached(Mon1.DeviceName) || !IsAttached(Mon2.DeviceName))
+            return ApplyTargets(new List<Tuple<MonitorSpec, int, int>>
             {
-                int offsetX = IsAttached(Mon3.DeviceName) ? 1920 : 0;
-                StageAttach(Mon1, offsetX, 0, false);
-                StageAttach(Mon2, offsetX, 1440, false);
-                int r1 = Commit();
-                if (r1 != NativeDisplay.DISP_CHANGE_SUCCESSFUL || !IsAttached(Mon1.DeviceName))
-                {
-                    return L10n.T(
-                        "1·2번 모니터를 켤 수 없습니다. 전원이나 케이블 연결을 확인해 주세요. (현재 화면 유지됨)",
-                        "Cannot enable Displays 1 & 2. Please check power or cables. (Current display kept active)");
-                }
-            }
+                Tuple.Create(Mon1, Mon1.NormalX, Mon1.NormalY),
+                Tuple.Create(Mon2, Mon2.NormalX, Mon2.NormalY)
+            });
+        }
 
-            StageAttach(Mon1, Mon1.NormalX, Mon1.NormalY, true);
-            StageAttach(Mon2, Mon2.NormalX, Mon2.NormalY, false);
-            StageDetach(Mon3);
-            int r2 = Commit();
-            if (r2 != NativeDisplay.DISP_CHANGE_SUCCESSFUL)
+        public static string SwitchToMovieMode()
+        {
+            string err = ApplyTargets(new List<Tuple<MonitorSpec, int, int>>
             {
-                return L10n.T("평소 모드 전환 실패 (코드: " + r2 + ")", "Failed to switch to Normal Mode (code: " + r2 + ")");
+                Tuple.Create(Mon3, 0, 0)
+            });
+            if (err == null)
+            {
+                // Give Windows a moment to settle monitor bounds, then restore & move Chrome movie window to Display 3
+                Thread.Sleep(550);
+                MoveChromeToPrimary();
             }
-            return null;
+            return err;
         }
 
         public static string SwitchToAllMode()
         {
-            StageAttach(Mon1, Mon1.NormalX, Mon1.NormalY, true);
-            StageAttach(Mon2, Mon2.NormalX, Mon2.NormalY, false);
-            StageAttach(Mon3, Mon3.NormalX, Mon3.NormalY, false);
-            int r = Commit();
-            if (r != NativeDisplay.DISP_CHANGE_SUCCESSFUL)
+            return ApplyTargets(new List<Tuple<MonitorSpec, int, int>>
             {
-                return L10n.T("전체 모드 전환 실패 (코드: " + r + ")", "Failed to switch to All Displays Mode (code: " + r + ")");
+                Tuple.Create(Mon1, Mon1.NormalX, Mon1.NormalY),
+                Tuple.Create(Mon2, Mon2.NormalX, Mon2.NormalY),
+                Tuple.Create(Mon3, Mon3.NormalX, Mon3.NormalY)
+            });
+        }
+
+        private static readonly string[] MediaKeywords = new[]
+        {
+            "youtube", "netflix", "disney", "coupang", "wavve", "tving", "watcha",
+            "plex", "prime video", "apple tv", "twitch", "chzzk", "soop", "afreeca",
+            "movie", "영화", "드라마", "재생", "플레이어"
+        };
+
+        public static void MoveChromeToPrimary()
+        {
+            var chromePids = new HashSet<uint>();
+            try
+            {
+                foreach (var proc in Process.GetProcessesByName("chrome"))
+                {
+                    chromePids.Add((uint)proc.Id);
+                }
             }
-            return null;
+            catch { return; }
+
+            if (chromePids.Count == 0) return;
+
+            var candidates = new List<Tuple<IntPtr, string, int>>(); // hwnd, title, score
+            NativeCcd.EnumWindows((hwnd, lParam) =>
+            {
+                if (!NativeCcd.IsWindowVisible(hwnd) && !NativeCcd.IsIconic(hwnd)) return true;
+
+                uint pid;
+                NativeCcd.GetWindowThreadProcessId(hwnd, out pid);
+                if (!chromePids.Contains(pid)) return true;
+
+                var sb = new StringBuilder(256);
+                NativeCcd.GetWindowText(hwnd, sb, sb.Capacity);
+                string title = sb.ToString().Trim();
+                if (string.IsNullOrEmpty(title)) return true;
+
+                int score = 1;
+                string lower = title.ToLowerInvariant();
+                foreach (var kw in MediaKeywords)
+                {
+                    if (lower.IndexOf(kw, StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        score = 10;
+                        break;
+                    }
+                }
+                candidates.Add(Tuple.Create(hwnd, title, score));
+                return true;
+            }, IntPtr.Zero);
+
+            if (candidates.Count == 0) return;
+
+            candidates.Sort((a, b) => b.Item3.CompareTo(a.Item3));
+            var wa = Screen.PrimaryScreen.WorkingArea;
+
+            // Move the best-matching Chrome window (or all video-matched ones) onto Display 3 and bring to front
+            IntPtr target = candidates[0].Item1;
+            NativeCcd.ShowWindow(target, NativeCcd.SW_RESTORE);
+            NativeCcd.SetWindowPos(target, IntPtr.Zero, wa.Left, wa.Top, wa.Width, wa.Height, NativeCcd.SWP_NOZORDER | NativeCcd.SWP_SHOWWINDOW);
+            NativeCcd.ShowWindow(target, NativeCcd.SW_MAXIMIZE);
+            NativeCcd.SetForegroundWindow(target);
         }
     }
 
@@ -241,7 +429,7 @@ namespace MonitorSwitch
         private Label _lblStatus;
         private NotifyIcon _tray;
         private ToolStripMenuItem _miOpen, _miNormal, _miMovie, _miAll, _miLang, _miExit;
-        private Timer _pollTimer;
+        private System.Windows.Forms.Timer _pollTimer;
         private bool _reallyExit = false;
 
         private bool _on1, _on2, _on3;
@@ -262,7 +450,7 @@ namespace MonitorSwitch
             ApplyLanguageText();
             RefreshState();
 
-            _pollTimer = new Timer { Interval = 1500 };
+            _pollTimer = new System.Windows.Forms.Timer { Interval = 1500 };
             _pollTimer.Tick += (s, e) => RefreshState();
             _pollTimer.Start();
 
@@ -376,13 +564,13 @@ namespace MonitorSwitch
             _btnLang.Text = L10n.IsKorean ? "EN" : "한국어";
 
             _btnNormal.Text = L10n.T("평소 모드  (1번 + 2번 ON, 3번 OFF)", "Normal Mode  (1 + 2 ON, 3 OFF)");
-            _btnMovie.Text = L10n.T("영화 모드  (3번만 ON, 1·2번 OFF)", "Movie Mode  (3 Only ON, 1 & 2 OFF)");
+            _btnMovie.Text = L10n.T("영화 모드  (3번만 ON + 크롬 이동)", "Movie Mode  (3 Only + Move Chrome)");
             _btnAll.Text = L10n.T("3대 모두 켜기 (1+2+3)", "All Displays (1+2+3)");
             _btnHide.Text = L10n.T("트레이로 숨기기", "Hide to Tray");
 
             _miOpen.Text = L10n.T("창 열기", "Open Window");
             _miNormal.Text = L10n.T("평소 모드 (1 + 2번)", "Normal Mode (1 + 2)");
-            _miMovie.Text = L10n.T("영화 모드 (3번만)", "Movie Mode (3 Only)");
+            _miMovie.Text = L10n.T("영화 모드 (3번만 + 크롬)", "Movie Mode (3 Only + Chrome)");
             _miAll.Text = L10n.T("3대 모두 켜기 (1+2+3)", "All Displays (1+2+3)");
             _miLang.Text = L10n.T("Language: English", "언어: 한국어");
             _miExit.Text = L10n.T("종료", "Exit");
@@ -411,8 +599,8 @@ namespace MonitorSwitch
             using (var pen = new Pen(Color.FromArgb(52, 58, 74)))
                 g.DrawRectangle(pen, 0, 0, _diagram.Width - 1, _diagram.Height - 1);
 
-            DrawMonitorBox(g, new Rectangle(175, 16, 120, 56), "1", "2560x1440", _on1, Color.FromArgb(52, 130, 210));
-            DrawMonitorBox(g, new Rectangle(175, 78, 165, 56), "2", "3440x1440", _on2, Color.FromArgb(52, 130, 210));
+            DrawMonitorBox(g, new Rectangle(175, 16, 120, 56), "1", "LG 2560", _on1, Color.FromArgb(52, 130, 210));
+            DrawMonitorBox(g, new Rectangle(175, 78, 165, 56), "2", "C34H89x", _on2, Color.FromArgb(52, 130, 210));
             DrawMonitorBox(g, new Rectangle(68, 78, 100, 56), "3", L10n.T("영화용", "Movie"), _on3, Color.FromArgb(46, 168, 108));
         }
 
@@ -437,9 +625,7 @@ namespace MonitorSwitch
 
         private void RefreshState()
         {
-            _on1 = DisplayController.IsAttached(DisplayController.Mon1.DeviceName);
-            _on2 = DisplayController.IsAttached(DisplayController.Mon2.DeviceName);
-            _on3 = DisplayController.IsAttached(DisplayController.Mon3.DeviceName);
+            DisplayController.GetActiveStates(out _on1, out _on2, out _on3);
             _diagram.Invalidate();
 
             if (_on1 && _on2 && !_on3)
