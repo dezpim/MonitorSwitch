@@ -1,7 +1,8 @@
 using System;
-using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Globalization;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
@@ -11,9 +12,6 @@ namespace MonitorSwitch
     {
         public const int DISPLAY_DEVICE_ATTACHED_TO_DESKTOP = 0x1;
         public const int DISPLAY_DEVICE_PRIMARY_DEVICE = 0x4;
-
-        public const int ENUM_CURRENT_SETTINGS = -1;
-        public const int ENUM_REGISTRY_SETTINGS = -2;
 
         public const int DM_POSITION = 0x00000020;
         public const int DM_BITSPERPEL = 0x00040000;
@@ -56,19 +54,49 @@ namespace MonitorSwitch
         public static extern bool EnumDisplayDevices(string lpDevice, uint iDevNum, ref DISPLAY_DEVICE lpDisplayDevice, uint dwFlags);
 
         [DllImport("user32.dll", CharSet = CharSet.Auto)]
-        public static extern bool EnumDisplaySettingsEx(string lpszDeviceName, int iModeNum, ref DEVMODE lpDevMode, uint dwFlags);
-
-        [DllImport("user32.dll", CharSet = CharSet.Auto)]
         public static extern int ChangeDisplaySettingsEx(string lpszDeviceName, ref DEVMODE lpDevMode, IntPtr hwnd, int dwflags, IntPtr lParam);
 
         [DllImport("user32.dll", CharSet = CharSet.Auto)]
         public static extern int ChangeDisplaySettingsEx(string lpszDeviceName, IntPtr lpDevMode, IntPtr hwnd, int dwflags, IntPtr lParam);
     }
 
+    public static class L10n
+    {
+        public static bool IsKorean { get; private set; }
+
+        private static string ConfigPath
+        {
+            get { return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "lang.cfg"); }
+        }
+
+        public static void Init()
+        {
+            try
+            {
+                if (File.Exists(ConfigPath))
+                {
+                    string saved = File.ReadAllText(ConfigPath).Trim().ToLowerInvariant();
+                    if (saved == "ko") { IsKorean = true; return; }
+                    if (saved == "en") { IsKorean = false; return; }
+                }
+            }
+            catch { }
+
+            IsKorean = string.Equals(CultureInfo.CurrentUICulture.TwoLetterISOLanguageName, "ko", StringComparison.OrdinalIgnoreCase);
+        }
+
+        public static void SetLanguage(bool korean)
+        {
+            IsKorean = korean;
+            try { File.WriteAllText(ConfigPath, korean ? "ko" : "en"); } catch { }
+        }
+
+        public static string T(string ko, string en) { return IsKorean ? ko : en; }
+    }
+
     public class MonitorSpec
     {
         public string DeviceName;
-        public string Label;
         public int Width;
         public int Height;
         public int Freq;
@@ -80,15 +108,15 @@ namespace MonitorSwitch
     {
         public static readonly MonitorSpec Mon1 = new MonitorSpec
         {
-            DeviceName = @"\\.\DISPLAY1", Label = "1번 (2560x1440)", Width = 2560, Height = 1440, Freq = 59, NormalX = 0, NormalY = 0
+            DeviceName = @"\\.\DISPLAY1", Width = 2560, Height = 1440, Freq = 59, NormalX = 0, NormalY = 0
         };
         public static readonly MonitorSpec Mon2 = new MonitorSpec
         {
-            DeviceName = @"\\.\DISPLAY2", Label = "2번 (3440x1440)", Width = 3440, Height = 1440, Freq = 60, NormalX = 0, NormalY = 1440
+            DeviceName = @"\\.\DISPLAY2", Width = 3440, Height = 1440, Freq = 60, NormalX = 0, NormalY = 1440
         };
         public static readonly MonitorSpec Mon3 = new MonitorSpec
         {
-            DeviceName = @"\\.\DISPLAY3", Label = "3번 (1920x1080)", Width = 1920, Height = 1080, Freq = 60, NormalX = -1920, NormalY = 1440
+            DeviceName = @"\\.\DISPLAY3", Width = 1920, Height = 1080, Freq = 60, NormalX = -1920, NormalY = 1440
         };
 
         public static bool IsAttached(string deviceName)
@@ -142,32 +170,31 @@ namespace MonitorSwitch
 
         public static string SwitchToMovieMode()
         {
-            // Step 1: Ensure Display 3 is attached first (non-overlapping) before detaching 1 & 2
             if (!IsAttached(Mon3.DeviceName))
             {
                 StageAttach(Mon3, Mon3.NormalX, Mon3.NormalY, false);
                 int r1 = Commit();
                 if (r1 != NativeDisplay.DISP_CHANGE_SUCCESSFUL || !IsAttached(Mon3.DeviceName))
                 {
-                    return "3번 모니터를 켤 수 없습니다. 전원이나 케이블 연결을 확인해 주세요. (1·2번 유지됨)";
+                    return L10n.T(
+                        "3번 모니터를 켤 수 없습니다. 전원이나 케이블 연결을 확인해 주세요. (1·2번 유지됨)",
+                        "Cannot enable Display 3. Please check its power or cable. (Displays 1 & 2 kept active)");
                 }
             }
 
-            // Step 2: Make Display 3 primary at (0,0) and detach 1 & 2
             StageAttach(Mon3, 0, 0, true);
             StageDetach(Mon1);
             StageDetach(Mon2);
             int r2 = Commit();
             if (r2 != NativeDisplay.DISP_CHANGE_SUCCESSFUL)
             {
-                return "영화 모드 전환 실패 (코드: " + r2 + ")";
+                return L10n.T("영화 모드 전환 실패 (코드: " + r2 + ")", "Failed to switch to Movie Mode (code: " + r2 + ")");
             }
             return null;
         }
 
         public static string SwitchToNormalMode()
         {
-            // Step 1: Ensure Display 1 & 2 are attached first (placed away from (0,0) if Display 3 is primary)
             if (!IsAttached(Mon1.DeviceName) || !IsAttached(Mon2.DeviceName))
             {
                 int offsetX = IsAttached(Mon3.DeviceName) ? 1920 : 0;
@@ -176,18 +203,19 @@ namespace MonitorSwitch
                 int r1 = Commit();
                 if (r1 != NativeDisplay.DISP_CHANGE_SUCCESSFUL || !IsAttached(Mon1.DeviceName))
                 {
-                    return "1·2번 모니터를 켤 수 없습니다. 전원이나 케이블을 확인해 주세요. (현재 화면 유지됨)";
+                    return L10n.T(
+                        "1·2번 모니터를 켤 수 없습니다. 전원이나 케이블 연결을 확인해 주세요. (현재 화면 유지됨)",
+                        "Cannot enable Displays 1 & 2. Please check power or cables. (Current display kept active)");
                 }
             }
 
-            // Step 2: Restore exact Normal layout (1 primary at 0,0, 2 at 0,1440) and detach 3
             StageAttach(Mon1, Mon1.NormalX, Mon1.NormalY, true);
             StageAttach(Mon2, Mon2.NormalX, Mon2.NormalY, false);
             StageDetach(Mon3);
             int r2 = Commit();
             if (r2 != NativeDisplay.DISP_CHANGE_SUCCESSFUL)
             {
-                return "평소 모드 전환 실패 (코드: " + r2 + ")";
+                return L10n.T("평소 모드 전환 실패 (코드: " + r2 + ")", "Failed to switch to Normal Mode (code: " + r2 + ")");
             }
             return null;
         }
@@ -200,7 +228,7 @@ namespace MonitorSwitch
             int r = Commit();
             if (r != NativeDisplay.DISP_CHANGE_SUCCESSFUL)
             {
-                return "전체 모드 전환 실패 (코드: " + r + ")";
+                return L10n.T("전체 모드 전환 실패 (코드: " + r + ")", "Failed to switch to All Displays Mode (code: " + r + ")");
             }
             return null;
         }
@@ -209,9 +237,10 @@ namespace MonitorSwitch
     public class MainForm : Form
     {
         private Panel _diagram;
-        private Button _btnNormal, _btnMovie, _btnAll, _btnHide;
+        private Button _btnNormal, _btnMovie, _btnAll, _btnHide, _btnLang;
         private Label _lblStatus;
         private NotifyIcon _tray;
+        private ToolStripMenuItem _miOpen, _miNormal, _miMovie, _miAll, _miLang, _miExit;
         private Timer _pollTimer;
         private bool _reallyExit = false;
 
@@ -219,8 +248,8 @@ namespace MonitorSwitch
 
         public MainForm()
         {
-            Text = "모니터 전환 (평소 1+2 / 영화 3)";
-            Size = new Size(460, 405);
+            L10n.Init();
+            Size = new Size(460, 412);
             FormBorderStyle = FormBorderStyle.FixedSingle;
             MaximizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
@@ -230,6 +259,7 @@ namespace MonitorSwitch
 
             BuildUI();
             BuildTray();
+            ApplyLanguageText();
             RefreshState();
 
             _pollTimer = new Timer { Interval = 1500 };
@@ -242,7 +272,11 @@ namespace MonitorSwitch
                 {
                     e.Cancel = true;
                     Hide();
-                    _tray.ShowBalloonTip(1500, "모니터 전환", "트레이(시계 옆)에서 언제든 다시 열 수 있습니다.", ToolTipIcon.Info);
+                    _tray.ShowBalloonTip(
+                        1500,
+                        L10n.T("모니터 전환", "MonitorSwitch"),
+                        L10n.T("트레이(시계 옆)에서 언제든 다시 열 수 있습니다.", "Running in the system tray. Double-click to reopen."),
+                        ToolTipIcon.Info);
                 }
             };
         }
@@ -257,11 +291,14 @@ namespace MonitorSwitch
             };
             _diagram.Paint += (s, e) => DrawDiagram(e.Graphics);
 
-            _btnNormal = MakeBtn("평소 모드  (1번 + 2번 ON, 3번 OFF)", 18, 180, 408, 46, Color.FromArgb(46, 118, 186));
-            _btnMovie = MakeBtn("영화 모드  (3번만 ON, 1·2번 OFF)", 18, 234, 408, 46, Color.FromArgb(42, 145, 96));
+            _btnLang = MakeBtn("EN", 358, 24, 60, 24, Color.FromArgb(52, 58, 74));
+            _btnLang.Font = new Font("Segoe UI", 8.5f, FontStyle.Bold);
+            _btnLang.Click += (s, e) => ToggleLanguage();
 
-            _btnAll = MakeBtn("3대 모두 켜기 (1+2+3)", 18, 290, 200, 32, Color.FromArgb(60, 66, 82));
-            _btnHide = MakeBtn("트레이로 숨기기", 226, 290, 200, 32, Color.FromArgb(60, 66, 82));
+            _btnNormal = MakeBtn("", 18, 180, 408, 46, Color.FromArgb(46, 118, 186));
+            _btnMovie = MakeBtn("", 18, 234, 408, 46, Color.FromArgb(42, 145, 96));
+            _btnAll = MakeBtn("", 18, 290, 200, 32, Color.FromArgb(60, 66, 82));
+            _btnHide = MakeBtn("", 226, 290, 200, 32, Color.FromArgb(60, 66, 82));
 
             _btnNormal.Click += (s, e) => ApplyMode("normal");
             _btnMovie.Click += (s, e) => ApplyMode("movie");
@@ -270,14 +307,15 @@ namespace MonitorSwitch
 
             _lblStatus = new Label
             {
-                Text = "현재 모니터 상태를 확인 중...",
-                Location = new Point(18, 332),
-                Size = new Size(408, 26),
+                Text = "",
+                Location = new Point(18, 334),
+                Size = new Size(408, 28),
                 ForeColor = Color.FromArgb(175, 190, 215),
                 TextAlign = ContentAlignment.MiddleLeft
             };
 
-            Controls.AddRange(new Control[] { _diagram, _btnNormal, _btnMovie, _btnAll, _btnHide, _lblStatus });
+            Controls.AddRange(new Control[] { _btnLang, _diagram, _btnNormal, _btnMovie, _btnAll, _btnHide, _lblStatus });
+            _btnLang.BringToFront();
         }
 
         private Button MakeBtn(string text, int x, int y, int w, int h, Color bg)
@@ -300,22 +338,57 @@ namespace MonitorSwitch
         private void BuildTray()
         {
             var menu = new ContextMenuStrip();
-            menu.Items.Add("창 열기", null, (s, e) => ShowAndFocus());
+            _miOpen = new ToolStripMenuItem("", null, (s, e) => ShowAndFocus());
+            _miNormal = new ToolStripMenuItem("", null, (s, e) => ApplyMode("normal"));
+            _miMovie = new ToolStripMenuItem("", null, (s, e) => ApplyMode("movie"));
+            _miAll = new ToolStripMenuItem("", null, (s, e) => ApplyMode("all"));
+            _miLang = new ToolStripMenuItem("", null, (s, e) => ToggleLanguage());
+            _miExit = new ToolStripMenuItem("", null, (s, e) => { _reallyExit = true; _tray.Visible = false; Application.Exit(); });
+
+            menu.Items.Add(_miOpen);
             menu.Items.Add(new ToolStripSeparator());
-            menu.Items.Add("평소 모드 (1 + 2번)", null, (s, e) => ApplyMode("normal"));
-            menu.Items.Add("영화 모드 (3번만)", null, (s, e) => ApplyMode("movie"));
-            menu.Items.Add("3대 모두 켜기 (1+2+3)", null, (s, e) => ApplyMode("all"));
+            menu.Items.Add(_miNormal);
+            menu.Items.Add(_miMovie);
+            menu.Items.Add(_miAll);
             menu.Items.Add(new ToolStripSeparator());
-            menu.Items.Add("종료", null, (s, e) => { _reallyExit = true; _tray.Visible = false; Application.Exit(); });
+            menu.Items.Add(_miLang);
+            menu.Items.Add(_miExit);
 
             _tray = new NotifyIcon
             {
                 Icon = SystemIcons.Application,
-                Text = "모니터 전환 (평소 1+2 / 영화 3)",
                 ContextMenuStrip = menu,
                 Visible = true
             };
             _tray.DoubleClick += (s, e) => ShowAndFocus();
+        }
+
+        private void ToggleLanguage()
+        {
+            L10n.SetLanguage(!L10n.IsKorean);
+            ApplyLanguageText();
+            RefreshState();
+        }
+
+        private void ApplyLanguageText()
+        {
+            Text = L10n.T("모니터 전환 (평소 1+2 / 영화 3)", "MonitorSwitch (Normal 1+2 / Movie 3)");
+            _btnLang.Text = L10n.IsKorean ? "EN" : "한국어";
+
+            _btnNormal.Text = L10n.T("평소 모드  (1번 + 2번 ON, 3번 OFF)", "Normal Mode  (1 + 2 ON, 3 OFF)");
+            _btnMovie.Text = L10n.T("영화 모드  (3번만 ON, 1·2번 OFF)", "Movie Mode  (3 Only ON, 1 & 2 OFF)");
+            _btnAll.Text = L10n.T("3대 모두 켜기 (1+2+3)", "All Displays (1+2+3)");
+            _btnHide.Text = L10n.T("트레이로 숨기기", "Hide to Tray");
+
+            _miOpen.Text = L10n.T("창 열기", "Open Window");
+            _miNormal.Text = L10n.T("평소 모드 (1 + 2번)", "Normal Mode (1 + 2)");
+            _miMovie.Text = L10n.T("영화 모드 (3번만)", "Movie Mode (3 Only)");
+            _miAll.Text = L10n.T("3대 모두 켜기 (1+2+3)", "All Displays (1+2+3)");
+            _miLang.Text = L10n.T("Language: English", "언어: 한국어");
+            _miExit.Text = L10n.T("종료", "Exit");
+
+            _tray.Text = L10n.T("모니터 전환 (평소 1+2 / 영화 3)", "MonitorSwitch (Normal 1+2 / Movie 3)");
+            _diagram.Invalidate();
         }
 
         private void ShowAndFocus()
@@ -338,11 +411,9 @@ namespace MonitorSwitch
             using (var pen = new Pen(Color.FromArgb(52, 58, 74)))
                 g.DrawRectangle(pen, 0, 0, _diagram.Width - 1, _diagram.Height - 1);
 
-            // Visual layout matching user's 3-monitor arrangement:
-            // [1] top-right, [2] bottom-right (ultrawide), [3] bottom-left
             DrawMonitorBox(g, new Rectangle(175, 16, 120, 56), "1", "2560x1440", _on1, Color.FromArgb(52, 130, 210));
             DrawMonitorBox(g, new Rectangle(175, 78, 165, 56), "2", "3440x1440", _on2, Color.FromArgb(52, 130, 210));
-            DrawMonitorBox(g, new Rectangle(68, 78, 100, 56), "3", "영화용", _on3, Color.FromArgb(46, 168, 108));
+            DrawMonitorBox(g, new Rectangle(68, 78, 100, 56), "3", L10n.T("영화용", "Movie"), _on3, Color.FromArgb(46, 168, 108));
         }
 
         private void DrawMonitorBox(Graphics g, Rectangle r, string num, string sub, bool isOn, Color onColor)
@@ -371,10 +442,16 @@ namespace MonitorSwitch
             _on3 = DisplayController.IsAttached(DisplayController.Mon3.DeviceName);
             _diagram.Invalidate();
 
-            if (_on1 && _on2 && !_on3) _lblStatus.Text = "현재 상태: 평소 모드 (1번 + 2번 ON, 3번 OFF)";
-            else if (!_on1 && !_on2 && _on3) _lblStatus.Text = "현재 상태: 영화 모드 (3번만 ON, 1·2번 OFF)";
-            else if (_on1 && _on2 && _on3) _lblStatus.Text = "현재 상태: 전체 켜짐 (1 + 2 + 3번 ON)";
-            else _lblStatus.Text = string.Format("현재 상태: 1({0}) 2({1}) 3({2})", _on1 ? "ON" : "OFF", _on2 ? "ON" : "OFF", _on3 ? "ON" : "OFF");
+            if (_on1 && _on2 && !_on3)
+                _lblStatus.Text = L10n.T("현재 상태: 평소 모드 (1번 + 2번 ON, 3번 OFF)", "Current: Normal Mode (1 + 2 ON, 3 OFF)");
+            else if (!_on1 && !_on2 && _on3)
+                _lblStatus.Text = L10n.T("현재 상태: 영화 모드 (3번만 ON, 1·2번 OFF)", "Current: Movie Mode (3 Only ON, 1 & 2 OFF)");
+            else if (_on1 && _on2 && _on3)
+                _lblStatus.Text = L10n.T("현재 상태: 전체 켜짐 (1 + 2 + 3번 ON)", "Current: All Displays (1 + 2 + 3 ON)");
+            else
+                _lblStatus.Text = string.Format(
+                    L10n.T("현재 상태: 1({0}) 2({1}) 3({2})", "Current: 1({0}) 2({1}) 3({2})"),
+                    _on1 ? "ON" : "OFF", _on2 ? "ON" : "OFF", _on3 ? "ON" : "OFF");
         }
 
         private void ApplyMode(string mode)
@@ -390,7 +467,7 @@ namespace MonitorSwitch
             if (!string.IsNullOrEmpty(err))
             {
                 _lblStatus.Text = err;
-                MessageBox.Show(err, "모니터 전환", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                MessageBox.Show(err, L10n.T("모니터 전환", "MonitorSwitch"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
         }
 
